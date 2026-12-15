@@ -28,7 +28,7 @@
     "pretest": "npm run build",
     "test": "vitest run && npm run test:shell",
     "smoke": "scripts/healthcheck.sh",
-    "test:shell": "bash tests/run-mcp-credentials.test.sh && bash tests/run-mcp-keychain.test.sh"
+    "test:shell": "bash tests/run-mcp-credentials.test.sh && bash tests/run-mcp-keychain.test.sh && bash tests/run-mcp-drak-ops-python.test.sh"
   },
   "keywords": [
     "mcp",
