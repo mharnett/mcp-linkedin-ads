@@ -1,6 +1,18 @@
 import { spawnSync } from "child_process";
 
-export const KEYCHAIN_ACCOUNT = "linkedin-ads-mcp";
+/**
+ * One set of Keychain items, shared with the OAuth helpers (get-refresh-token.cjs
+ * here, and oauth_flow.py on machines that mint tokens with it). run-mcp.sh
+ * reads these first; the items below LEGACY_* are read only as a fallback.
+ */
+export const KEYCHAIN_ACCOUNT = "linkedin-api";
+export const ACCESS_TOKEN_SERVICE = "linkedin-access-token";
+export const REFRESH_TOKEN_SERVICE = "linkedin-refresh-token";
+/** Unix seconds at which the stored access token expires. */
+export const EXPIRES_AT_SERVICE = "linkedin-token-expires-at";
+/** Written by releases before 1.3: read as a fallback, never written. */
+export const LEGACY_KEYCHAIN_ACCOUNT = "linkedin-ads-mcp";
+export const LEGACY_REFRESH_TOKEN_SERVICE = "LINKEDIN_ADS_REFRESH_TOKEN";
 
 /**
  * `security -i` reads each command into a 4096-byte buffer. It splits a longer

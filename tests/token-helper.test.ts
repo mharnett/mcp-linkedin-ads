@@ -54,13 +54,18 @@ describe("get-refresh-token callback server", () => {
     for (const a of addresses) expect(["127.0.0.1", "::1"]).toContain(a);
   });
 
-  it("stores both tokens where run-mcp.sh reads them and prints neither, nor a prefix", async () => {
+  it("stores both tokens and the expiry where run-mcp.sh and oauth_flow.py read them, and prints neither token, nor a prefix", async () => {
+    const before = Math.floor(Date.now() / 1000);
     const r = await callback(both);
 
     expect(r.store.mock.calls.map((c) => c[0])).toEqual([
-      { account: "linkedin-ads-mcp", service: "linkedin-access-token", secret: ACCESS },
-      { account: "linkedin-ads-mcp", service: "LINKEDIN_ADS_REFRESH_TOKEN", secret: REFRESH },
+      { account: "linkedin-api", service: "linkedin-access-token", secret: ACCESS },
+      { account: "linkedin-api", service: "linkedin-token-expires-at", secret: expect.stringMatching(/^\d+$/) },
+      { account: "linkedin-api", service: "linkedin-refresh-token", secret: REFRESH },
     ]);
+    const expiresAt = Number(r.store.mock.calls[1][0].secret);
+    expect(expiresAt).toBeGreaterThanOrEqual(before + 5184000);
+    expect(expiresAt).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 5184000);
     expect(r.printed).toContain("LINKEDIN_ADS_ACCESS_TOKEN");
     expect(r.printed).toContain("LINKEDIN_ADS_REFRESH_TOKEN");
     expectNoTokenFragment(r.printed + r.body);
@@ -70,7 +75,7 @@ describe("get-refresh-token callback server", () => {
   it("says so when there is no refresh token, and still saves the access token", async () => {
     const r = await callback(json({ access_token: ACCESS, expires_in: 5184000 }));
 
-    expect(r.store).toHaveBeenCalledTimes(1);
+    expect(r.store.mock.calls.map((c) => c[0].service)).toEqual(["linkedin-access-token", "linkedin-token-expires-at"]);
     expect(r.printed).toMatch(/No refresh token returned/);
     expectNoTokenFragment(r.printed + r.body);
     expect(r.code).toBe(0);
@@ -78,11 +83,20 @@ describe("get-refresh-token callback server", () => {
 
   it("reports a failed refresh token save as a failure, still without any token", async () => {
     const r = await callback(both, (e) =>
-      e.service === "LINKEDIN_ADS_REFRESH_TOKEN" ? { where: null, error: "EACCES" } : { where: "keychain" },
+      e.service === "linkedin-refresh-token" ? { where: null, error: "EACCES" } : { where: "keychain" },
     );
 
     expect(r.printed).toMatch(/NOT saved/);
     expectNoTokenFragment(r.printed + r.body);
+    expect([r.status, r.code]).toEqual([500, 1]);
+  });
+
+  it("stores no expiry when the access token was not saved, since it would describe another token", async () => {
+    const r = await callback(both, (e) =>
+      e.service === "linkedin-access-token" ? { where: null, error: "EACCES" } : { where: "keychain" },
+    );
+
+    expect(r.store.mock.calls.map((c) => c[0].service)).toEqual(["linkedin-access-token", "linkedin-refresh-token"]);
     expect([r.status, r.code]).toEqual([500, 1]);
   });
 

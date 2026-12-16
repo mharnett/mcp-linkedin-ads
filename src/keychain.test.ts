@@ -14,8 +14,8 @@ const commandFor = (secret: string) =>
 const secretForLineOf = (bytes: number) => "a".repeat(bytes - Buffer.byteLength(commandFor("")));
 
 describe("keychain token persistence", () => {
-  it("uses this server's Keychain account", () => {
-    expect(KEYCHAIN_ACCOUNT).toBe("linkedin-ads-mcp");
+  it("uses the Keychain account the OAuth helpers write (oauth_flow.py, get-refresh-token.cjs)", () => {
+    expect(KEYCHAIN_ACCOUNT).toBe("linkedin-api");
   });
 
   it("writes through `security -i`, with the secret on stdin and never in the arguments", () => {

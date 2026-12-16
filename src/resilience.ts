@@ -97,7 +97,8 @@ const backoff = new ExponentialBackoff({
 
 const isTransient = handleWhen((err) => {
   const msg = (err?.message || "").toLowerCase();
-  const code = (err as any)?.code || (err as any)?.status;
+  // A classified error (LinkedInAdsAuthError) carries the HTTP status on its cause.
+  const code = (err as any)?.code || (err as any)?.status || (err as any)?.cause?.status;
   if (code === 401 || code === 403 || code === 7 || code === 16) return false;
   if (msg.includes("unauthenticated") || msg.includes("permission_denied") || msg.includes("invalid_grant")) return false;
   if (code === 429 || msg.includes("rate")) return true;

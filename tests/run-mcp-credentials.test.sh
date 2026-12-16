@@ -1,14 +1,17 @@
 #!/bin/bash
 # Contract test for run-mcp.sh credential resolution.
 #
-# run-mcp.sh reads secrets from the macOS Keychain. Two account conventions
-# exist in the wild:
-#   canonical -- written by get-refresh-token.cjs: -a linkedin-ads-mcp
-#   legacy    -- hand-added on older machines:     -a linkedin-api
+# run-mcp.sh reads secrets from the macOS Keychain. Two item conventions exist:
+#   canonical -- -a linkedin-api: linkedin-access-token, linkedin-refresh-token,
+#                linkedin-token-expires-at. Written by oauth_flow.py,
+#                get-refresh-token.cjs (1.3+) and the server's own refresh.
+#   legacy    -- -a linkedin-ads-mcp: linkedin-access-token and
+#                LINKEDIN_ADS_REFRESH_TOKEN, written by get-refresh-token.cjs
+#                before 1.3.
 #
-# The script must prefer canonical and fall back to legacy, so a machine that
-# only has the legacy entry still gets a real access token instead of silently
-# degrading to refresh-token-only.
+# The script must prefer canonical and fall back to legacy, so a legacy-only
+# machine still starts. The expiry is exported only with the canonical access
+# token it describes.
 #
 # Runs hermetically: `security`, `node`, and `python3` are stubbed on PATH,
 # so no Keychain access, no server launch, and no dependency on a real
@@ -60,6 +63,7 @@ STUB
 #!/bin/bash
 echo "ACCESS=${LINKEDIN_ADS_ACCESS_TOKEN:-}"
 echo "REFRESH=${LINKEDIN_ADS_REFRESH_TOKEN:-}"
+echo "EXPIRES_AT=${LINKEDIN_ADS_ACCESS_TOKEN_EXPIRES_AT:-}"
 exit 0
 STUB
 
@@ -89,6 +93,15 @@ assert_contains() {
   fi
 }
 
+# The whole line must match: "EXPIRES_AT=" alone, not as a prefix.
+assert_line() {
+  if grep -qxF -- "$2" <<<"$1"; then
+    echo "  ok: line '$2'"; PASS=$((PASS+1))
+  else
+    echo "  FAIL: expected the line '$2' in:"; sed 's/^/       /' <<<"$1"; FAIL=$((FAIL+1))
+  fi
+}
+
 assert_rc() {
   if [ "$1" -eq "$2" ]; then
     echo "  ok: exit $2"; PASS=$((PASS+1))
@@ -100,30 +113,37 @@ assert_rc() {
 BASE="linkedin-api|linkedin-client-id|cid
 linkedin-api|linkedin-client-secret|csec"
 
-echo "case: canonical access token present -> used"
+echo "case: canonical items present -> used, with their expiry"
 run_case canonical "$BASE
-linkedin-ads-mcp|linkedin-access-token|CANON_TOK
-linkedin-api|linkedin-access-token|LEGACY_TOK
-linkedin-ads-mcp|LINKEDIN_ADS_REFRESH_TOKEN|rtok"
+linkedin-ads-mcp|linkedin-access-token|LEGACY_TOK
+linkedin-api|linkedin-access-token|CANON_TOK
+linkedin-api|linkedin-token-expires-at|1798000000
+linkedin-ads-mcp|LINKEDIN_ADS_REFRESH_TOKEN|LEGACY_RTOK
+linkedin-api|linkedin-refresh-token|CANON_RTOK"
 assert_contains "$OUT" "ACCESS=CANON_TOK"
+assert_contains "$OUT" "REFRESH=CANON_RTOK"
+assert_contains "$OUT" "EXPIRES_AT=1798000000"
 assert_rc "$RC" 0
 
-echo "case: canonical absent, legacy present -> falls back to legacy"
+echo "case: canonical absent, legacy present -> falls back to legacy, no expiry"
 run_case legacy "$BASE
-linkedin-api|linkedin-access-token|LEGACY_TOK
-linkedin-ads-mcp|LINKEDIN_ADS_REFRESH_TOKEN|rtok"
+linkedin-ads-mcp|linkedin-access-token|LEGACY_TOK
+linkedin-api|linkedin-token-expires-at|1798000000
+linkedin-ads-mcp|LINKEDIN_ADS_REFRESH_TOKEN|LEGACY_RTOK"
 assert_contains "$OUT" "ACCESS=LEGACY_TOK"
+assert_contains "$OUT" "REFRESH=LEGACY_RTOK"
+assert_line "$OUT" "EXPIRES_AT="
 assert_rc "$RC" 0
 
 echo "case: no access token anywhere, refresh present -> still starts"
 run_case refresh_only "$BASE
-linkedin-ads-mcp|LINKEDIN_ADS_REFRESH_TOKEN|rtok"
-assert_contains "$OUT" "ACCESS="
+linkedin-api|linkedin-refresh-token|rtok"
+assert_line "$OUT" "ACCESS="
 assert_contains "$OUT" "REFRESH=rtok"
 assert_rc "$RC" 0
 
 echo "case: client id missing -> fatal"
-run_case no_client_id "linkedin-ads-mcp|LINKEDIN_ADS_REFRESH_TOKEN|rtok"
+run_case no_client_id "linkedin-api|linkedin-refresh-token|rtok"
 assert_contains "$OUT" "LINKEDIN_ADS_CLIENT_ID is empty"
 assert_rc "$RC" 1
 
