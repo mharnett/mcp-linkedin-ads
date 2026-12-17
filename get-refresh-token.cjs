@@ -32,9 +32,14 @@ const PORT = 8080;
 const REDIRECT_URI = `https://localhost:${PORT}/callback`;
 const AUTH_URL = "https://www.linkedin.com/oauth/v2/authorization";
 const TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken";
-const KEYCHAIN_ACCOUNT = "linkedin-ads-mcp";
+// The Keychain items run-mcp.sh reads first, shared with oauth_flow.py and the
+// server's own refresh (src/keychain.ts). Releases before 1.3 wrote
+// -a linkedin-ads-mcp -s LINKEDIN_ADS_REFRESH_TOKEN; run-mcp.sh still reads that
+// as a fallback.
+const KEYCHAIN_ACCOUNT = "linkedin-api";
 const ACCESS_ENTRY = { service: "linkedin-access-token", envVar: "LINKEDIN_ADS_ACCESS_TOKEN" };
-const REFRESH_ENTRY = { service: "LINKEDIN_ADS_REFRESH_TOKEN", envVar: "LINKEDIN_ADS_REFRESH_TOKEN" };
+const EXPIRES_AT_ENTRY = { service: "linkedin-token-expires-at", envVar: "LINKEDIN_ADS_ACCESS_TOKEN_EXPIRES_AT" };
+const REFRESH_ENTRY = { service: "linkedin-refresh-token", envVar: "LINKEDIN_ADS_REFRESH_TOKEN" };
 
 // Read scopes from config.json so this script stays in lockstep with what the
 // MCP advertises at runtime. Scopes are comma-separated in config; LinkedIn's
@@ -95,6 +100,12 @@ async function exchangeCode(code, { clientId, clientSecret, deps }) {
   deps.log("\n=== Signed in ===");
   deps.log(`Access token expires in: ${data.expires_in} seconds`);
   let ok = saveToken(ACCESS_ENTRY, data.access_token, deps);
+  // Unix seconds, so the server refreshes before the token lapses. Saved only
+  // with the token it describes.
+  const expiresIn = Number(data.expires_in) || 0;
+  if (ok && expiresIn > 0) {
+    ok = saveToken(EXPIRES_AT_ENTRY, String(Math.floor(Date.now() / 1000) + expiresIn), deps) && ok;
+  }
 
   if (data.refresh_token) {
     deps.log("");

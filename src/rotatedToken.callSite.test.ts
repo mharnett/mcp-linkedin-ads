@@ -112,6 +112,9 @@ beforeEach(() => {
   api.reset();
 });
 
+/** The `security` runs that write the refresh token (the access token is written too). */
+const refreshTokenWrites = () => runner.calls.filter((c) => c.input?.includes("refresh-token"));
+
 async function callToolRotatingTo(refreshToken: string): Promise<any> {
   nextRefreshToken = refreshToken;
   const result: any = await client.callTool({ name: "linkedin_ads_list_accounts", arguments: {} });
@@ -124,13 +127,14 @@ describe("a rotated refresh token", () => {
     const token = "Zq7Wm2Kp9Xv4Bn6Tj1Hd8Rs3Lf5Gc0Ya";
     await callToolRotatingTo(token);
 
-    expect(runner.calls).toEqual([
+    expect(refreshTokenWrites()).toEqual([
       {
         file: "security",
         args: ["-i"],
-        input: `add-generic-password -a "linkedin-ads-mcp" -s "LINKEDIN_ADS_REFRESH_TOKEN" -w "${token}" -U\n`,
+        input: `add-generic-password -a "linkedin-api" -s "linkedin-refresh-token" -w "${token}" -U\n`,
       },
     ]);
+    for (const c of runner.calls) expect([c.file, c.args]).toEqual(["security", ["-i"]]);
     expectNoTokenFragment(logText(), token);
   });
 
@@ -147,7 +151,7 @@ describe("a rotated refresh token", () => {
     const token = "Hk4".repeat(1700); // 5100 bytes
     await callToolRotatingTo(token);
 
-    expect(runner.calls).toEqual([]);
+    expect(refreshTokenWrites()).toEqual([]);
     expect(logText()).toMatch(/Failed to persist rotated refresh token/);
     expectNoTokenFragment(logText(), token);
 

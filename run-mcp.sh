@@ -22,12 +22,21 @@ source "$HELPER"
 
 export LINKEDIN_ADS_CLIENT_ID=$(keychain_get "linkedin-client-id" 2>/dev/null)
 export LINKEDIN_ADS_CLIENT_SECRET=$(keychain_get "linkedin-client-secret" 2>/dev/null)
-# Access token: prefer the canonical account written by get-refresh-token.cjs,
-# fall back to the legacy account used on machines provisioned by hand. Without
-# the fallback a legacy-only machine silently starts refresh-token-only.
-export LINKEDIN_ADS_ACCESS_TOKEN=$(keychain_get "linkedin-access-token" "linkedin-ads-mcp" 2>/dev/null \
-  || keychain_get "linkedin-access-token" "linkedin-api" 2>/dev/null)
-export LINKEDIN_ADS_REFRESH_TOKEN=$(keychain_get "LINKEDIN_ADS_REFRESH_TOKEN" "linkedin-ads-mcp" 2>/dev/null)
+# Tokens: one set of items, account linkedin-api, shared with oauth_flow.py and
+# get-refresh-token.cjs, which write them, and with this server's own refresh,
+# which updates them. The linkedin-ads-mcp items written before 1.3 are read
+# only when the canonical one is missing.
+# The expiry describes the canonical access token, so it is exported only with
+# that token; without it the server uses the token until LinkedIn answers 401.
+export LINKEDIN_ADS_ACCESS_TOKEN=$(keychain_get "linkedin-access-token" "linkedin-api" 2>/dev/null)
+if [ -n "$LINKEDIN_ADS_ACCESS_TOKEN" ]; then
+  export LINKEDIN_ADS_ACCESS_TOKEN_EXPIRES_AT=$(keychain_get "linkedin-token-expires-at" "linkedin-api" 2>/dev/null)
+else
+  export LINKEDIN_ADS_ACCESS_TOKEN=$(keychain_get "linkedin-access-token" "linkedin-ads-mcp" 2>/dev/null)
+  unset LINKEDIN_ADS_ACCESS_TOKEN_EXPIRES_AT
+fi
+export LINKEDIN_ADS_REFRESH_TOKEN=$(keychain_get "linkedin-refresh-token" "linkedin-api" 2>/dev/null \
+  || keychain_get "LINKEDIN_ADS_REFRESH_TOKEN" "linkedin-ads-mcp" 2>/dev/null)
 
 # Fail fast if critical credentials are missing
 if [ -z "$LINKEDIN_ADS_CLIENT_ID" ]; then

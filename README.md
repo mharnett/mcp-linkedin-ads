@@ -119,6 +119,7 @@ npm install mcp-linkedin-ads
 | `LINKEDIN_ADS_CLIENT_SECRET` | yes | -- | OAuth client secret |
 | `LINKEDIN_ADS_ACCESS_TOKEN` | yes | -- | OAuth access token |
 | `LINKEDIN_ADS_REFRESH_TOKEN` | optional | -- | OAuth refresh token (rotated automatically when set) |
+| `LINKEDIN_ADS_ACCESS_TOKEN_EXPIRES_AT` | optional | -- | Unix seconds at which the access token expires. With a refresh token, the server refreshes five minutes before it; without it, the token is used until LinkedIn answers 401, then refreshed once. `run-mcp.sh` reads it from the Keychain item `linkedin-token-expires-at`. |
 | `LINKEDIN_ADS_MCP_WRITE` | optional | `false` | Set to `true` to expose mutating tools. Read-only by default. |
 
 ### Read-only by default

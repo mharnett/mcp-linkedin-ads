@@ -25,7 +25,12 @@ import { tools } from "./tools.js";
 import { filterTools, assertWriteAllowed, isWriteEnabled } from "./writeGate.js";
 import { withResilience, safeResponse, logger } from "./resilience.js";
 import { PredictiveAudienceClient } from "./predictiveAudiences.js";
-import { persistSecretToKeychain } from "./keychain.js";
+import {
+  persistSecretToKeychain,
+  ACCESS_TOKEN_SERVICE,
+  EXPIRES_AT_SERVICE,
+  REFRESH_TOKEN_SERVICE,
+} from "./keychain.js";
 import v8 from "v8";
 
 // CLI package info
@@ -121,6 +126,26 @@ function enrichAnalyticsResponse(raw: any): any {
 // LINKEDIN MARKETING API CLIENT
 // ============================================
 
+/** Refresh this long before the access token's stated expiry. */
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+
+/**
+ * When the access token from the environment goes stale, in ms since epoch:
+ * five minutes before LINKEDIN_ADS_ACCESS_TOKEN_EXPIRES_AT (Unix seconds), or
+ * never when that is missing or unreadable. A token with no known expiry is
+ * used until LinkedIn answers 401, which triggers one refresh.
+ */
+export function staleAtFromEnv(expiresAt: string | undefined): number {
+  const raw = (expiresAt ?? "").trim();
+  if (!/^\d+$/.test(raw)) return Number.POSITIVE_INFINITY;
+  return Number(raw) * 1000 - REFRESH_MARGIN_MS;
+}
+
+function isUnauthorized(err: unknown): boolean {
+  const e = err as any;
+  return e?.status === 401 || e?.cause?.status === 401;
+}
+
 class LinkedInAdsManager {
   private config: Config;
   private accessToken: string | null = null;
@@ -154,10 +179,29 @@ class LinkedInAdsManager {
       this.config.oauth.client_secret = envTrimmed("LINKEDIN_ADS_CLIENT_SECRET");
     }
 
-    // Support direct access token (from Keychain, 60-day TTL)
-    if (process.env.LINKEDIN_ADS_ACCESS_TOKEN) {
+    // Direct access token (from Keychain, 60-day TTL). Its expiry comes from
+    // the linkedin-token-expires-at item via run-mcp.sh; without it the token
+    // is used until LinkedIn refuses it.
+    if (process.env.LINKEDIN_ADS_ACCESS_TOKEN?.trim()) {
       this.accessToken = envTrimmed("LINKEDIN_ADS_ACCESS_TOKEN");
-      this.tokenExpiry = Date.now() + 59 * 24 * 3600 * 1000; // assume ~59 days left
+      this.tokenExpiry = staleAtFromEnv(process.env.LINKEDIN_ADS_ACCESS_TOKEN_EXPIRES_AT);
+    }
+  }
+
+  /**
+   * Run a request with the current access token. On a 401, when a refresh
+   * token is available, refresh once and run it again: the stored token may
+   * have expired with no known expiry, or been replaced by another refresh.
+   */
+  private async withToken<T>(call: (token: string) => Promise<T>): Promise<T> {
+    const token = await this.getAccessToken();
+    try {
+      return await call(token);
+    } catch (err) {
+      if (!this.refreshToken || !isUnauthorized(err)) throw err;
+      logger.warn("LinkedIn refused the access token (401); refreshing it once and retrying");
+      if (this.accessToken === token) this.tokenExpiry = 0;
+      return call(await this.getAccessToken());
     }
   }
 
@@ -195,36 +239,61 @@ class LinkedInAdsManager {
     }
 
     const data = await resp.json() as any;
-    this.accessToken = data.access_token;
-    this.tokenExpiry = Date.now() + (data.expires_in - 60) * 1000;
-
-    // Persist rotated refresh token to Keychain so restarts use the latest
-    if (data.refresh_token && data.refresh_token !== this.refreshToken) {
-      this.refreshToken = data.refresh_token;
-      if (process.platform === "darwin") {
-        // Single atomic upsert (-U), secret on stdin. See keychain.ts.
-        if (persistSecretToKeychain("LINKEDIN_ADS_REFRESH_TOKEN", data.refresh_token)) {
-          logger.info("Rotated refresh token persisted to Keychain");
-        } else {
-          logger.warn("Failed to persist rotated refresh token to Keychain. This session will use it; the stored entry is unchanged.");
-        }
-      } else {
-        console.error("[token] Rotated refresh token received but Keychain not available (non-macOS). Token will be used for this session only.");
-      }
+    if (typeof data?.access_token !== "string" || !data.access_token) {
+      throw classifyError(new Error(`OAuth token refresh failed: reply had no access_token (fields: ${Object.keys(data ?? {}).join(", ")})`));
     }
+    const expiresIn = Number(data.expires_in) || 0;
+    this.accessToken = data.access_token;
+    this.tokenExpiry = Date.now() + expiresIn * 1000 - REFRESH_MARGIN_MS;
+    const rotated = typeof data.refresh_token === "string" && data.refresh_token && data.refresh_token !== this.refreshToken
+      ? data.refresh_token as string
+      : null;
+    if (rotated) this.refreshToken = rotated;
+    this.persistRefreshed(data.access_token, expiresIn, rotated);
 
     return this.accessToken!;
   }
 
+  /**
+   * Save a refreshed token to the Keychain items the OAuth helpers and
+   * run-mcp.sh share (see keychain.ts), so a restart and every other local
+   * reader use it rather than the stale one. Single atomic upserts (-U),
+   * secret on stdin, never logged.
+   */
+  private persistRefreshed(accessToken: string, expiresIn: number, rotatedRefresh: string | null): void {
+    if (process.platform !== "darwin") {
+      if (rotatedRefresh) {
+        console.error("[token] Rotated refresh token received but Keychain not available (non-macOS). Token will be used for this session only.");
+      }
+      return;
+    }
+    if (persistSecretToKeychain(ACCESS_TOKEN_SERVICE, accessToken)) {
+      // The expiry describes the stored access token, so it is written only
+      // after that token is.
+      if (expiresIn > 0 && !persistSecretToKeychain(EXPIRES_AT_SERVICE, String(Math.floor(Date.now() / 1000) + expiresIn))) {
+        logger.warn("Failed to persist the refreshed access token's expiry to Keychain; the next start will refresh again.");
+      }
+      logger.info("Refreshed access token persisted to Keychain");
+    } else {
+      logger.warn("Failed to persist refreshed access token to Keychain. This session will use it; the stored entry is unchanged.");
+    }
+    if (rotatedRefresh) {
+      if (persistSecretToKeychain(REFRESH_TOKEN_SERVICE, rotatedRefresh)) {
+        logger.info("Rotated refresh token persisted to Keychain");
+      } else {
+        logger.warn("Failed to persist rotated refresh token to Keychain. This session will use it; the stored entry is unchanged.");
+      }
+    }
+  }
+
   private async apiGet(path: string, params?: Record<string, string>): Promise<any> {
-    const token = await this.getAccessToken();
     let url = `${this.config.api.base_url}${path}`;
     if (params) {
       const qs = new URLSearchParams(params).toString();
       url += (url.includes("?") ? "&" : "?") + qs;
     }
 
-    return withResilience(async () => {
+    return this.withToken((token) => withResilience(async () => {
       const resp = await fetch(url, {
         method: "GET",
         headers: restliHeaders(token),
@@ -238,14 +307,12 @@ class LinkedInAdsManager {
       }
 
       return await resp.json();
-    }, `apiGet:${path}`);
+    }, `apiGet:${path}`));
   }
 
   // Raw GET with pre-built URL (for complex Rest.li query params)
   private async apiGetRaw(fullUrl: string): Promise<any> {
-    const token = await this.getAccessToken();
-
-    return withResilience(async () => {
+    return this.withToken((token) => withResilience(async () => {
       const resp = await fetch(fullUrl, {
         method: "GET",
         headers: restliHeaders(token),
@@ -259,7 +326,7 @@ class LinkedInAdsManager {
       }
 
       return await resp.json();
-    }, `apiGetRaw:${fullUrl.split("?")[0]}`);
+    }, `apiGetRaw:${fullUrl.split("?")[0]}`));
   }
 
   // ============================================
@@ -548,7 +615,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       message: classified.message,
       server: __cliPkg.name,
       action_required: isAuth
-        ? "Re-authenticate LinkedIn Ads and update Keychain: security add-generic-password -a linkedin-ads-mcp -s LINKEDIN_ADS_REFRESH_TOKEN -w <new_token>"
+        ? "Re-authenticate LinkedIn Ads: run `node get-refresh-token.cjs`, which saves linkedin-access-token and linkedin-refresh-token (Keychain account linkedin-api), then restart the server."
         : undefined,
       details: rawError.stack,
     }, "error");
