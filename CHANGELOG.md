@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.5](https://github.com/mharnett/mcp-linkedin-ads/compare/mcp-linkedin-ads-v1.2.4...mcp-linkedin-ads-v1.2.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* read the shared LinkedIn Keychain items and refresh before the access token expires ([#49](https://github.com/mharnett/mcp-linkedin-ads/issues/49)) ([a6154a2](https://github.com/mharnett/mcp-linkedin-ads/commit/a6154a2775fdf1c9b7701289696b1efd571f8f68))
+
 ## [1.2.4](https://github.com/mharnett/mcp-linkedin-ads/compare/mcp-linkedin-ads-v1.2.3...mcp-linkedin-ads-v1.2.4) (2026-11-26)
 
 
