@@ -15,7 +15,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 
 import { createRecordingFetch, FAKE_ACCOUNT_ID, FAKE_ENV } from "../tests/helpers/fakeLinkedInApi.js";
 import { bodyOf, connectInMemory } from "../tests/helpers/connect.js";
@@ -126,5 +126,29 @@ describe("write gate open (LINKEDIN_ADS_MCP_WRITE=true)", () => {
     expect(result.isError).toBeFalsy();
     expect(bodyOf(result)).toMatchObject({ dry_run: true, account_id: FAKE_ACCOUNT_ID, parent_payload: { name: LOADED.name } });
     expect(api.total).toBe(0);
+  });
+
+  // SDK 1.x validated a task call's result only after the handler had run, so a
+  // write could land and then report an error the handler never returned,
+  // inviting a retry. v2 drops tasks: a stray `task` field must change nothing,
+  // so the call gets the same result and sends the same requests as without it.
+  it("treats a task-augmented write exactly like the plain call", async () => {
+    const send = (extra: Record<string, unknown>) =>
+      client
+        .request({
+          method: "tools/call",
+          params: { name: "linkedin_ads_create_predictive_audience", arguments: LOADED, ...extra },
+        } as any)
+        .then(
+          (result: any) => ({ result, requests: api.requests.map((r) => `${r.method} ${r.path}`) }),
+          (err: any) => ({ result: { rejected: String(err) }, requests: api.requests.map((r) => `${r.method} ${r.path}`) }),
+        );
+
+    const plain = await send({});
+    api.reset();
+    const tagged = await send({ task: { ttl: 60_000 } });
+
+    expect(plain.requests.length).toBeGreaterThan(0);
+    expect(tagged).toEqual(plain);
   });
 });

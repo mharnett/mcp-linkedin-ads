@@ -1,11 +1,7 @@
 #!/usr/bin/env node
 
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { Server } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { readFileSync, existsSync, realpathSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -424,28 +420,27 @@ class LinkedInAdsManager {
 const config = loadConfig();
 const adsManager = new LinkedInAdsManager(config);
 
-// Exported so tests can connect an in-memory transport and drive the real
-// tools/list and tools/call handlers registered below. main() is the only
-// production caller of server.connect().
-export const server = new Server(
-  {
-    name: __cliPkg.name,
-    version: __cliPkg.version,
-  },
-  {
-    capabilities: {
-      tools: {},
+// One Server with the tools/list and tools/call handlers. serveStdio() calls it
+// once per connection (main()); tests call it through the exported `server`.
+export function buildServer(): Server {
+  const server = new Server(
+    {
+      name: __cliPkg.name,
+      version: __cliPkg.version,
     },
-  }
-);
-
-// Handle list tools
-server.setRequestHandler(ListToolsRequestSchema, async () => {
-  return { tools: filterTools(tools) };
-});
+    {
+      capabilities: {
+        tools: {},
+      },
+    }
+  );
+  server.setRequestHandler("tools/list", async () => ({ tools: filterTools(tools) }));
+  server.setRequestHandler("tools/call", callTool);
+  return server;
+}
 
 // Handle tool calls
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+async function callTool(request: { params: { name: string; arguments?: Record<string, unknown> } }) {
   const { name, arguments: args } = request.params;
 
   try {
@@ -464,7 +459,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (!client) {
           return {
             content: [{
-              type: "text",
+              type: "text" as const,
               text: JSON.stringify({
                 error: "No client found for working directory",
                 working_directory: cwd,
@@ -479,7 +474,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
         return {
           content: [{
-            type: "text",
+            type: "text" as const,
             text: JSON.stringify({
               client_name: client.name,
               account_id: client.account_id,
@@ -492,7 +487,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "linkedin_ads_list_accounts": {
         const result = await adsManager.listAccounts();
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "list_accounts"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "list_accounts"), null, 2) }],
         };
       }
 
@@ -500,7 +495,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const accountId = resolveAccountId(args?.account_id as string);
         const result = await adsManager.listCampaignGroups(accountId);
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "list_campaign_groups"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "list_campaign_groups"), null, 2) }],
         };
       }
 
@@ -511,7 +506,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           campaignGroupId: args?.campaign_group_id as string,
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "list_campaigns"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "list_campaigns"), null, 2) }],
         };
       }
 
@@ -523,7 +518,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           timeGranularity: args?.time_granularity as string,
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "campaign_performance"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "campaign_performance"), null, 2) }],
         };
       }
 
@@ -535,7 +530,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           timeGranularity: args?.time_granularity as string,
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "account_performance"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "account_performance"), null, 2) }],
         };
       }
 
@@ -552,21 +547,21 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           campaignGroupIds: args?.campaign_group_ids as string[],
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "analytics"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "analytics"), null, 2) }],
         };
       }
 
       case "linkedin_ads_list_predictive_audiences": {
         const result = await adsManager.predictive.list(args?.account_id as string);
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "list_predictive_audiences"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "list_predictive_audiences"), null, 2) }],
         };
       }
 
       case "linkedin_ads_get_predictive_audience": {
         const result = await adsManager.predictive.get(args?.dmp_segment_id as string);
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "get_predictive_audience"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "get_predictive_audience"), null, 2) }],
         };
       }
 
@@ -582,7 +577,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           dryRun: args?.dry_run as boolean | undefined,
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "create_predictive_audience"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "create_predictive_audience"), null, 2) }],
         };
       }
 
@@ -598,7 +593,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           dryRun: args?.dry_run as boolean | undefined,
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(safeResponse(result, "update_predictive_audience"), null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(safeResponse(result, "update_predictive_audience"), null, 2) }],
         };
       }
 
@@ -622,17 +617,22 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     return {
       isError: true,
       content: [{
-        type: "text",
+        type: "text" as const,
         text: JSON.stringify(safeErrorResponse, null, 2),
       }],
     };
   }
-});
+}
+
+// Exported so tests can connect an in-memory transport and drive the real
+// handlers. main() serves stdio from buildServer() and never uses this instance.
+export const server = buildServer();
 
 // Start server
 async function main() {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  // serveStdio answers both eras: a 2025 client's initialize and a 2026-07-28
+  // client's server/discover. server.connect() alone serves 2025 clients only.
+  serveStdio(buildServer);
   const writeMode = isWriteEnabled()
     ? "WRITES ENABLED (LINKEDIN_ADS_MCP_WRITE=true)"
     : "read-only (set LINKEDIN_ADS_MCP_WRITE=true to enable mutating tools)";
