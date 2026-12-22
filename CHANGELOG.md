@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.0](https://github.com/mharnett/mcp-linkedin-ads/compare/mcp-linkedin-ads-v1.2.5...mcp-linkedin-ads-v2.0.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* requires Node 20 or later.
+
+### Features
+
+* move to MCP TypeScript SDK v2 (@modelcontextprotocol/server 2.6) and zod 4 ([#51](https://github.com/mharnett/mcp-linkedin-ads/issues/51)) ([79a81b7](https://github.com/mharnett/mcp-linkedin-ads/commit/79a81b7fdca9a35a695ad95a62b3a12f3527d319))
+
 ## [1.2.5](https://github.com/mharnett/mcp-linkedin-ads/compare/mcp-linkedin-ads-v1.2.4...mcp-linkedin-ads-v1.2.5) (2026-12-17)
 
 
