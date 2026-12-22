@@ -23,7 +23,7 @@
 
 import { describe, expect, it } from "vitest";
 import { spawn } from "child_process";
-import { getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { resolve } from "path";
 import { pathToFileURL } from "url";
 
@@ -123,7 +123,7 @@ describe("stdio: stdout is JSON-RPC only, logs go to stderr", () => {
       .map((entry) => entry.msg);
     // Logged by the LinkedInAdsManager constructor at module load, before main() connects the transport.
     expect(logMessages).toContain("Credentials validated: token env vars present");
-    // Logged by main() after server.connect().
+    // Logged by main() after serveStdio().
     expect(logMessages).toContain("MCP LinkedIn Ads server running");
   }, 30_000);
 });
